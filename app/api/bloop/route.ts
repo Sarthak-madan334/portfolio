@@ -1,5 +1,6 @@
 import { links, projects, stackGroups } from "@/lib/data";
 import { getGitHubDayActivity, isValidGitHubDayDate } from "@/lib/github-day-server";
+import { enforceBloopRateLimit } from "@/lib/bloop-rate-limit";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const OFF_TOPIC_REPLY = "I can only help with Sarthak's projects, skills, education, and how to contact him. What would you like to know?";
@@ -27,6 +28,9 @@ function validHistory(value: unknown): HistoryItem[] {
 }
 
 export async function POST(request: Request) {
+  const rateLimitResponse = await enforceBloopRateLimit(request);
+  if (rateLimitResponse) return rateLimitResponse;
+
   if (Number(request.headers.get("content-length")) > 5000) {
     return Response.json({ error: "Message is too long." }, { status: 413 });
   }
