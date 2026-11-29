@@ -13,7 +13,6 @@
     "@types/node": "^22.13.10",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
-    "@upstash/ratelimit": "^2.2.3",
     "@upstash/redis": "^1.41.1",
     "@vercel/speed-insights": "^2.0.0",
     "autoprefixer": "^10.4.21",
