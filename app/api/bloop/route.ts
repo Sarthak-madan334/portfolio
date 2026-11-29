@@ -1,5 +1,5 @@
 import { links, projects, stackGroups } from "@/lib/data";
-import { getGitHubDayActivity, isValidGitHubDayDate } from "@/lib/github-day-server";
+import { GitHubApiRateLimitError, getGitHubDayActivity, isValidGitHubDayDate } from "@/lib/github-day-server";
 import { enforceBloopRateLimit } from "@/lib/bloop-rate-limit";
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -63,8 +63,10 @@ export async function POST(request: Request) {
     const activity = typeof activityDate === "string" ? await getGitHubDayActivity(activityDate) : null;
     const activityFacts = activity ? JSON.stringify({
       date: activity.date,
-      totalPublicResults: activity.totalFound,
+      calendarContributionCount: activity.calendarCount,
+      publicActivityRecordCount: activity.items.length,
       partialResults: activity.incomplete || activity.items.length > 40,
+      unavailableKinds: activity.unavailableKinds,
       records: activity.items.slice(0, 40).map(({ kind, repository, title }) => ({ kind, repository, title })),
     }) : "";
     const response = await fetch(GROQ_URL, {
@@ -114,6 +116,12 @@ export async function POST(request: Request) {
       : OFF_TOPIC_REPLY;
     return Response.json({ reply }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    if (error instanceof GitHubApiRateLimitError) {
+      return Response.json(
+        { error: "GitHub activity is temporarily rate-limited. Please try again later." },
+        { status: 503, headers: { "Cache-Control": "no-store", ...(error.retryAfter ? { "Retry-After": error.retryAfter } : {}) } },
+      );
+    }
     console.error("Bloop request failed:", error);
     return Response.json({ error: "Bloop couldn't answer just now. Please try again." }, { status: 502 });
   }

@@ -67,8 +67,9 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
   const hoverTimer = useRef<number | undefined>(undefined);
   const nextSelectionAt = useRef(0);
   const [active, setActive] = useState<Day | null>(null);
+  const [detailsRequestedFor, setDetailsRequestedFor] = useState<string | null>(null);
   const [bubblePosition, setBubblePosition] = useState({ left: 0, top: 0, width: 260, maxHeight: 170, arrow: 24, side: "right" });
-  const [details, setDetails] = useState<{ date: string; data: GitHubDayActivity | null; error: boolean } | null>(null);
+  const [details, setDetails] = useState<{ date: string; data: GitHubDayActivity | null; error: string | null } | null>(null);
   const detailsId = useId();
   const activeDate = active?.date;
   const selectedDay = activeDate ? weeks.flat().find(day => day.date === activeDate) ?? active : null;
@@ -135,31 +136,52 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
   }, [activeDate]);
 
   useEffect(() => {
-    if (!activeDate || !activeCount) return;
+    if (!activeDate || activeCount === undefined) return;
+    if (activeCount === 0) {
+      const data: GitHubDayActivity = {
+        date: activeDate,
+        items: [],
+        calendarCount: 0,
+        incomplete: false,
+        unavailableKinds: [],
+      };
+      cache.current.set(activeDate, data);
+      setDetails({ date: activeDate, data, error: null });
+      return;
+    }
+    if (detailsRequestedFor !== activeDate) return;
     const cached = cache.current.get(activeDate);
     if (cached) {
-      setDetails({ date: activeDate, data: cached, error: false });
+      setDetails({ date: activeDate, data: cached, error: null });
       return;
     }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const response = await fetch(`/api/github-day?date=${activeDate}`, { signal: controller.signal });
-        if (!response.ok) throw new Error("Day details unavailable");
+        if (!response.ok) {
+          throw new Error(response.status === 503
+            ? "GitHub activity is temporarily rate-limited. Please try again later."
+            : "Public activity details are temporarily unavailable.");
+        }
         const data = await response.json() as GitHubDayActivity;
         if (!controller.signal.aborted) {
           cache.current.set(activeDate, data);
-          setDetails({ date: activeDate, data, error: false });
+          setDetails({ date: activeDate, data, error: null });
         }
-      } catch {
-        if (!controller.signal.aborted) setDetails({ date: activeDate, data: null, error: true });
+      } catch (fetchError) {
+        if (!controller.signal.aborted) setDetails({
+          date: activeDate,
+          data: null,
+          error: fetchError instanceof Error ? fetchError.message : "Public activity details are temporarily unavailable.",
+        });
       }
     }, 180);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [activeDate, activeCount]);
+  }, [activeDate, activeCount, detailsRequestedFor]);
 
   const activity = details?.date === activeDate ? details?.data ?? null : null;
   const error = details?.date === activeDate && details?.error;
@@ -171,13 +193,17 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
   }
 
   const graphStyle = { "--week-count": weeks.length, "--mobile-grid-width": `${weeks.length * 18 + (weeks.length - 1) * 4}px` } as CSSProperties;
-  function selectDay(day: Day) {
-    if (day.count === 0) return;
+  function selectDay(day: Day, requestDetails = true) {
     const current = activeDay.current;
-    if (current?.date === day.date || (current && Date.now() < nextSelectionAt.current)) return;
+    if (current?.date === day.date) {
+      if (requestDetails) setDetailsRequestedFor(day.date);
+      return;
+    }
+    if (current && Date.now() < nextSelectionAt.current) return;
     activeDay.current = day;
     nextSelectionAt.current = Date.now() + 1_000;
     setActive(day);
+    setDetailsRequestedFor(requestDetails ? day.date : null);
   }
 
   function cancelHover() {
@@ -210,7 +236,7 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
               style={{ backgroundColor: `var(--activity-level-${day.level})`, boxShadow: day.level === 0 ? "inset 0 0 0 1px rgba(255,255,255,.07)" : undefined }}
               onMouseEnter={() => {
                 cancelHover();
-                hoverTimer.current = window.setTimeout(() => selectDay(day), 160);
+                hoverTimer.current = window.setTimeout(() => selectDay(day, false), 160);
               }}
               onMouseLeave={cancelHover}
               onFocus={() => { cancelHover(); selectDay(day); }}
@@ -243,28 +269,35 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
             <Sparkles size={12} aria-hidden="true" /> AI
           </button>
         </div>}
-        {selectedDay.count > 0 && <div aria-live="polite">
-          {error ? <p className={styles.detailNote}>Public activity details are temporarily unavailable.</p>
-            : !activity ? <p className={styles.detailNote}>Loading public activity...</p>
-              : activity.items.length === 0 ? <p className={styles.detailNote}>No public commit, pull request, or issue details found for this day.</p>
+        <div aria-live="polite">
+          {error ? <p className={styles.detailNote}>{error}</p>
+            : selectedDay.count === 0 ? <p className={styles.detailNote}>No public activity was recorded for this day.</p>
+              : detailsRequestedFor !== activeDate ? <p className={styles.detailNote}>Click or focus this day to load public activity details.</p>
+              : !activity ? <p className={styles.detailNote}>Loading public activity...</p>
+                : activity.items.length === 0 ? <p className={styles.detailNote}>
+                  No public commit, pull request, or issue details were returned.
+                  {activity.incomplete && " Some contributions may be private or omitted from the available results."}
+                  {activity.unavailableKinds.includes("pull-request-review") && " Pull request reviews are not included without a GitHub token."}
+                </p>
                 : <>
                   <p className={styles.detailNote}>
-                    {activity.totalFound} public {activity.totalFound === 1 ? "update" : "updates"} across {groups.size} {groups.size === 1 ? "repository" : "repositories"}.
-                    {activity.incomplete && " Showing the first 100 results per search."}
+                    {activity.calendarCount} {activity.calendarCount === 1 ? "calendar contribution" : "calendar contributions"}; {activity.items.length} public {activity.items.length === 1 ? "activity record" : "activity records"} across {groups.size} {groups.size === 1 ? "repository" : "repositories"}.
+                    {activity.incomplete && " Some public activity details may be missing."}
+                    {activity.unavailableKinds.includes("pull-request-review") && " Pull request reviews are not included without a GitHub token."}
                   </p>
                   <div className={styles.detailList}>
                     {Array.from(groups.entries()).map(([repository, items]) => <div key={repository} className={styles.repoGroup}>
                       <p className={styles.repoName}>{repository}</p>
                       <ul>
-                        {items.map(item => <li key={item.url}>
-                          <span className={styles.itemKind}>{item.kind === "pull-request" ? "PR" : item.kind === "commit" ? "Commit" : "Issue"}</span>
+                        {items.map(item => <li key={`${item.kind}:${item.url}`}>
+                          <span className={styles.itemKind}>{item.kind === "commit" ? "Commit" : item.kind === "issue" ? "Issue" : item.kind === "pull-request-opened" ? "PR opened" : item.kind === "pull-request-merged" ? "PR merged" : "PR review"}</span>
                           <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
                         </li>)}
                       </ul>
                     </div>)}
                   </div>
                 </>}
-        </div>}
+        </div>
         </section>
       </div>}
     </div>
