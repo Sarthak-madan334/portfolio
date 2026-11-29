@@ -135,7 +135,19 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
   }, [activeDate]);
 
   useEffect(() => {
-    if (!activeDate || !activeCount) return;
+    if (!activeDate || activeCount === undefined) return;
+    if (activeCount === 0) {
+      const data: GitHubDayActivity = {
+        date: activeDate,
+        items: [],
+        calendarCount: 0,
+        incomplete: false,
+        unavailableKinds: [],
+      };
+      cache.current.set(activeDate, data);
+      setDetails({ date: activeDate, data, error: false });
+      return;
+    }
     const cached = cache.current.get(activeDate);
     if (cached) {
       setDetails({ date: activeDate, data: cached, error: false });
@@ -172,7 +184,6 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
 
   const graphStyle = { "--week-count": weeks.length, "--mobile-grid-width": `${weeks.length * 18 + (weeks.length - 1) * 4}px` } as CSSProperties;
   function selectDay(day: Day) {
-    if (day.count === 0) return;
     const current = activeDay.current;
     if (current?.date === day.date || (current && Date.now() < nextSelectionAt.current)) return;
     activeDay.current = day;
@@ -243,28 +254,30 @@ export function GitHubHeatmap({ contributions, firstDate, today, onCellSize }: {
             <Sparkles size={12} aria-hidden="true" /> AI
           </button>
         </div>}
-        {selectedDay.count > 0 && <div aria-live="polite">
+        <div aria-live="polite">
           {error ? <p className={styles.detailNote}>Public activity details are temporarily unavailable.</p>
-            : !activity ? <p className={styles.detailNote}>Loading public activity...</p>
-              : activity.items.length === 0 ? <p className={styles.detailNote}>No public commit, pull request, or issue details found for this day.</p>
+            : selectedDay.count === 0 ? <p className={styles.detailNote}>No public activity was recorded for this day.</p>
+              : !activity ? <p className={styles.detailNote}>Loading public activity...</p>
+                : activity.items.length === 0 ? <p className={styles.detailNote}>No public commit, pull request, or issue details found for this day.</p>
                 : <>
                   <p className={styles.detailNote}>
-                    {activity.totalFound} public {activity.totalFound === 1 ? "update" : "updates"} across {groups.size} {groups.size === 1 ? "repository" : "repositories"}.
-                    {activity.incomplete && " Showing the first 100 results per search."}
+                    {activity.calendarCount} {activity.calendarCount === 1 ? "calendar contribution" : "calendar contributions"}; {activity.items.length} public {activity.items.length === 1 ? "activity record" : "activity records"} across {groups.size} {groups.size === 1 ? "repository" : "repositories"}.
+                    {activity.incomplete && " Some public activity details may be missing."}
+                    {activity.unavailableKinds.includes("pull-request-review") && " Pull request reviews are not included without a GitHub token."}
                   </p>
                   <div className={styles.detailList}>
                     {Array.from(groups.entries()).map(([repository, items]) => <div key={repository} className={styles.repoGroup}>
                       <p className={styles.repoName}>{repository}</p>
                       <ul>
-                        {items.map(item => <li key={item.url}>
-                          <span className={styles.itemKind}>{item.kind === "pull-request" ? "PR" : item.kind === "commit" ? "Commit" : "Issue"}</span>
+                        {items.map(item => <li key={`${item.kind}:${item.url}`}>
+                          <span className={styles.itemKind}>{item.kind === "commit" ? "Commit" : item.kind === "issue" ? "Issue" : item.kind === "pull-request-opened" ? "PR opened" : item.kind === "pull-request-merged" ? "PR merged" : "PR review"}</span>
                           <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
                         </li>)}
                       </ul>
                     </div>)}
                   </div>
                 </>}
-        </div>}
+        </div>
         </section>
       </div>}
     </div>

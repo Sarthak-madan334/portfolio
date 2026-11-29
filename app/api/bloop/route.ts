@@ -63,8 +63,10 @@ export async function POST(request: Request) {
     const activity = typeof activityDate === "string" ? await getGitHubDayActivity(activityDate) : null;
     const activityFacts = activity ? JSON.stringify({
       date: activity.date,
-      totalPublicResults: activity.totalFound,
+      calendarContributionCount: activity.calendarCount,
+      publicActivityRecordCount: activity.items.length,
       partialResults: activity.incomplete || activity.items.length > 40,
+      unavailableKinds: activity.unavailableKinds,
       records: activity.items.slice(0, 40).map(({ kind, repository, title }) => ({ kind, repository, title })),
     }) : "";
     const response = await fetch(GROQ_URL, {
