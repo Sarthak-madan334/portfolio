@@ -96,15 +96,6 @@
   pointer-events: none;
 }
 
-.heart {
-  position: absolute;
-  right: 33px;
-  top: -2px;
-  font-size: 20px;
-  pointer-events: none;
-  animation: heartRise .95s ease-out forwards;
-}
-
 .panel {
   position: absolute;
   right: 0;
@@ -137,9 +128,8 @@
   padding: 5px 9px 5px 12px;
   border-bottom: 1px solid var(--glass-line);
 }
-.moodGroup { display: flex; align-items: center; gap: 7px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 12px; }
-.moodTrack { display: block; width: 68px; height: 11px; overflow: hidden; border-radius: 999px; background: var(--border); }
-.moodFill { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--pet), var(--pet2)); transition: width .25s ease; }
+.moodStatus { display: flex; align-items: center; gap: 7px; min-width: 0; margin-right: auto; color: var(--muted); font-size: 12px; }
+.happyDot { width: 8px; height: 8px; border-radius: 50%; background: var(--pet2); box-shadow: 0 0 0 3px rgba(155, 134, 245, .14); }
 .close {
   flex: none;
   min-height: 40px;
@@ -245,10 +235,8 @@
 @keyframes wag { from { transform: rotate(-7deg); } to { transform: rotate(9deg); } }
 @keyframes hop { 0%, 100% { transform: translateY(0) scale(1); } 22% { transform: translateY(0) scale(1.08, .9); } 55% { transform: translateY(-22px) scale(.94, 1.08); } 80% { transform: translateY(0) scale(1.04, .94); } }
 @keyframes blink { 0%, 100% { height: 0; } 50% { height: 20px; } }
-@keyframes heartRise { from { opacity: 1; transform: translateY(0) scale(.8); } to { opacity: 0; transform: translateY(-48px) scale(1.25); } }
 @keyframes popIn { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .blob, .tail, .hopping .art, .blinking .eyelid, .heart, .panel { animation: none; }
-  .moodFill { transition: none; }
+  .blob, .tail, .hopping .art, .blinking .eyelid, .panel { animation: none; }
 }

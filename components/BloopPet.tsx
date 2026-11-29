@@ -6,20 +6,18 @@ import styles from "./BloopPet.module.css";
 
 const NAME = "Bloop";
 const CHIPS = ["What has Sarthak built?", "His tech stack", "How can I contact him?"];
+const MAX_MESSAGES = 40;
 
 type ChatMessage = { id: number; role: "user" | "bot" | "typing"; text: string };
 
 export function BloopPet() {
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState(true);
-  const mood = 100;
   const [blinking, setBlinking] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [hearts, setHearts] = useState<number[]>([]);
 
-  const openRef = useRef(false);
   const openedOnce = useRef(false);
   const nextId = useRef(0);
   const busyRef = useRef(false);
@@ -33,18 +31,17 @@ export function BloopPet() {
 
   const addMessage = useCallback((role: ChatMessage["role"], text: string) => {
     const item = { id: ++nextId.current, role, text };
-    messagesRef.current = [...messagesRef.current, item];
+    messagesRef.current = [...messagesRef.current, item].slice(-MAX_MESSAGES);
     setMessages(messagesRef.current);
     return item.id;
   }, []);
 
   const closeChat = useCallback(() => {
     queuedAnalysis.current = null;
-    openRef.current = false;
     setOpen(false);
   }, []);
 
-  const hop = useCallback((showHeart = false) => {
+  const hop = useCallback(() => {
     const pet = petRef.current;
     if (pet) {
       pet.classList.remove(styles.hopping);
@@ -52,14 +49,7 @@ export function BloopPet() {
       pet.classList.add(styles.hopping);
       window.setTimeout(() => pet.classList.remove(styles.hopping), 550);
     }
-    if (showHeart) {
-      const id = ++nextId.current;
-      setHearts((current) => [...current, id]);
-      window.setTimeout(() => setHearts((current) => current.filter((item) => item !== id)), 950);
-    }
   }, []);
-
-  useEffect(() => { openRef.current = open; }, [open]);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -123,7 +113,6 @@ export function BloopPet() {
   }, [open, closeChat]);
 
   const openChat = useCallback(() => {
-    openRef.current = true;
     setOpen(true);
     if (!openedOnce.current) {
       openedOnce.current = true;
@@ -162,7 +151,7 @@ export function BloopPet() {
       if (!response.ok || typeof data.reply !== "string") throw new Error(data.error || "Bloop couldn't answer just now.");
       const remaining = Math.max(0, 600 - (performance.now() - started));
       if (remaining) await new Promise((resolve) => window.setTimeout(resolve, remaining));
-      const reply = activityDate ? data.reply : `${data.reply} ♥`;
+      const reply = data.reply;
       messagesRef.current = messagesRef.current.map((item) => item.id === typingId ? { ...item, role: "bot", text: reply } : item);
       setMessages(messagesRef.current);
       hop();
@@ -203,19 +192,15 @@ export function BloopPet() {
     void sendMessage(input);
   };
 
-  const mouth = mood < 30
-    ? "M43 78 Q50 70 57 78"
-    : mood > 66 ? "M42 73 Q45 80 50 74 Q55 80 58 73" : "M44 76 H56";
+  const mouth = "M42 73 Q45 80 50 74 Q55 80 58 73";
 
   return (
     <aside className={styles.widget} aria-label={`${NAME} portfolio helper`}>
       {open && <section ref={chatPanelRef} id="bloop-chat" className={styles.panel} aria-label={`Chat with ${NAME}`} tabIndex={-1}>
         <div className={styles.header}>
-          <div className={styles.moodGroup}>
-            <span>Mood</span>
-            <span className={styles.moodTrack} role="progressbar" aria-label={`${NAME}'s mood`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={mood}>
-              <span className={styles.moodFill} style={{ width: `${mood}%` }} />
-            </span>
+          <div className={styles.moodStatus}>
+            <span className={styles.happyDot} aria-hidden="true" />
+            <span>Happy</span>
           </div>
           <button type="button" className={styles.close} onClick={closeChat} aria-label="Close Bloop chat">×</button>
         </div>
@@ -235,7 +220,6 @@ export function BloopPet() {
       </section>}
 
       {hint && <span className={styles.hint} aria-hidden="true">Psst… talk to me! 💬</span>}
-      {hearts.map((id) => <span key={id} className={styles.heart} aria-hidden="true">💜</span>)}
       <button ref={petRef} type="button" className={`${styles.petButton} ${blinking ? styles.blinking : ""}`} onClick={clickPet} aria-label={open ? `Close chat with ${NAME}` : `Open chat with ${NAME}`} aria-expanded={open} aria-controls="bloop-chat">
         <svg className={styles.art} viewBox="0 0 100 100" width="92" height="92" aria-hidden="true">
           <ellipse className={styles.ground} cx="50" cy="95" rx="34" ry="4" />
