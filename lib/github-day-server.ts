@@ -3,7 +3,15 @@ import type { GitHubContributionDay, GitHubDayActivity, GitHubDayItem } from "@/
 const username = "Sarthak-madan334";
 const githubApi = "https://api.github.com";
 const pageSize = 100;
-const maxPages = 10;
+const maxPages = 2;
+const searchResultLimit = 1_000;
+
+export class GitHubApiRateLimitError extends Error {
+  constructor(readonly retryAfter: string | null) {
+    super("GitHub API rate limit exceeded");
+    this.name = "GitHubApiRateLimitError";
+  }
+}
 
 type PageInfo = { hasNextPage: boolean; endCursor: string | null };
 export type CursorPage<T> = { nodes: T[]; totalCount: number; pageInfo: PageInfo };
@@ -125,7 +133,8 @@ export async function collectNumberedPages<T>(
     incomplete ||= page.incomplete_results;
   }
 
-  return { items, incomplete: incomplete || items.length < firstPage.total_count };
+  const searchCeilingReached = pageLimit * pageSize >= searchResultLimit && items.length >= searchResultLimit;
+  return { items, incomplete: incomplete || items.length < firstPage.total_count || searchCeilingReached };
 }
 
 export function dedupeGitHubDayItems(items: GitHubDayItem[]) {
@@ -243,6 +252,15 @@ async function searchPage<T>(path: "commits" | "issues", query: string, page: nu
     next: { revalidate },
     signal: AbortSignal.timeout(10_000),
   });
+  if ((response.status === 403 || response.status === 429) && (
+    response.status === 429 || response.headers.get("x-ratelimit-remaining") === "0" || response.headers.has("retry-after")
+  )) {
+    const resetAt = Number(response.headers.get("x-ratelimit-reset"));
+    const retryAfter = response.headers.get("retry-after") ?? (
+      Number.isFinite(resetAt) && resetAt > 0 ? String(Math.max(1, Math.ceil(resetAt - Date.now() / 1_000))) : null
+    );
+    throw new GitHubApiRateLimitError(retryAfter);
+  }
   if (!response.ok) throw new Error(`GitHub search unavailable (${response.status})`);
   return response.json() as Promise<SearchResponse<T>>;
 }
@@ -389,33 +407,33 @@ function mergeItems(date: string, results: SearchIssueResult[]) {
 function publicSearchItems(
   date: string,
   commits: NumberedSearch<CommitResult>,
-  issues: NumberedSearch<SearchIssueResult>,
-  pullRequests: NumberedSearch<SearchIssueResult>,
+  created: NumberedSearch<SearchIssueResult>,
   merged: NumberedSearch<SearchIssueResult>,
 ) {
+  const issues = created.items.filter(result => !result.pull_request);
+  const pullRequests = created.items.filter(result => !!result.pull_request);
   const items: GitHubDayItem[] = [
     ...commits.items.map(result => item("commit", result.repository.full_name, result.commit.message, result.html_url, `${date}T00:00:00Z`)),
-    ...issues.items.map(result => item("issue", repositoryFromUrl(result.repository_url), result.title, result.html_url, `${date}T00:00:00Z`)),
-    ...pullRequests.items.map(result => item("pull-request-opened", repositoryFromUrl(result.repository_url), result.title, result.html_url, `${date}T00:00:00Z`)),
+    ...issues.map(result => item("issue", repositoryFromUrl(result.repository_url), result.title, result.html_url, `${date}T00:00:00Z`)),
+    ...pullRequests.map(result => item("pull-request-opened", repositoryFromUrl(result.repository_url), result.title, result.html_url, `${date}T00:00:00Z`)),
     ...mergeItems(date, merged.items),
   ];
   return {
     items: dedupeGitHubDayItems(items),
-    incomplete: commits.incomplete || issues.incomplete || pullRequests.incomplete || merged.incomplete,
+    incomplete: commits.incomplete || created.incomplete || merged.incomplete,
   };
 }
 
 async function publicDayActivity(date: string, revalidate: number): Promise<GitHubDayActivity> {
-  const [calendar, commits, issues, pullRequests, merged] = await Promise.all([
+  const [calendar, commits, created, merged] = await Promise.all([
     getGitHubCalendarData(),
     searchAll<CommitResult>("commits", `author:${username} author-date:${date}`, revalidate),
-    searchAll<SearchIssueResult>("issues", `author:${username} is:issue created:${date}`, revalidate),
-    searchAll<SearchIssueResult>("issues", `author:${username} is:pr created:${date}`, revalidate),
+    searchAll<SearchIssueResult>("issues", `author:${username} created:${date}`, revalidate),
     searchAll<SearchIssueResult>("issues", `author:${username} is:pr merged:${date}`, revalidate),
   ]);
   const count = calendar.contributions.find(day => day.date === date)?.count;
   if (!Number.isInteger(count)) throw new Error("GitHub calendar is missing the selected date");
-  const activity = publicSearchItems(date, commits, issues, pullRequests, merged);
+  const activity = publicSearchItems(date, commits, created, merged);
   return {
     date,
     calendarCount: count as number,
@@ -462,6 +480,7 @@ export async function getGitHubDayActivity(date: string): Promise<GitHubDayActiv
     try {
       return await graphqlDayActivity(date, token, revalidate);
     } catch (error) {
+      if (error instanceof GitHubApiRateLimitError) throw error;
       console.error("GitHub GraphQL day details failed; using public search", error);
     }
   }

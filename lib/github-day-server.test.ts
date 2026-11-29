@@ -3,6 +3,8 @@ import {
   collectCursorPages,
   collectNumberedPages,
   dedupeGitHubDayItems,
+  GitHubApiRateLimitError,
+  getGitHubDayActivity,
   getGitHubActivityWindow,
   getGitHubCalendarData,
   isValidGitHubDayDate,
@@ -63,6 +65,25 @@ describe("public contribution calendar parsing", () => {
     await expect(getGitHubCalendarData(new Date("2026-11-29T12:00:00.000Z")))
       .rejects.toThrow("GitHub returned no contribution days");
   });
+
+  it("surfaces GitHub search rate limits with the retry delay", async () => {
+    vi.stubEnv("GITHUB_TOKEN", "");
+    const today = new Date().toISOString().slice(0, 10);
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith("https://github.com/users/")) {
+        const markup = `<td id="today" data-date="${today}"></td><tool-tip for="today">2 contributions</tool-tip>`;
+        return Promise.resolve(new Response(markup));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+        status: 429,
+        headers: { "Retry-After": "42" },
+      }));
+    }));
+    await expect(getGitHubDayActivity(today)).rejects.toMatchObject({
+      name: "GitHubApiRateLimitError",
+      retryAfter: "42",
+    });
+  });
 });
 
 describe("GitHub activity paging and deduplication", () => {
@@ -94,6 +115,29 @@ describe("GitHub activity paging and deduplication", () => {
     }));
     expect(result.items).toHaveLength(150);
     expect(result.incomplete).toBe(false);
+
+    const capped = await collectNumberedPages({ ...first, total_count: 350 }, async page => ({
+      total_count: 350,
+      incomplete_results: false,
+      items: page === 2 ? Array.from({ length: 100 }, (_, index) => index + 100) : [],
+    }));
+    expect(capped.items).toHaveLength(200);
+    expect(capped.incomplete).toBe(true);
+  });
+
+  it("marks GitHub's 1,000-result search ceiling as incomplete", async () => {
+    const first = {
+      total_count: 1_000,
+      incomplete_results: false,
+      items: Array.from({ length: 100 }, (_, index) => index),
+    };
+    const result = await collectNumberedPages(first, async page => ({
+      total_count: 1_000,
+      incomplete_results: false,
+      items: Array.from({ length: 100 }, (_, index) => (page - 1) * 100 + index),
+    }), 10);
+    expect(result.items).toHaveLength(1_000);
+    expect(result.incomplete).toBe(true);
   });
 
   it("removes duplicate events but preserves distinct opened and merged events for one PR", () => {
