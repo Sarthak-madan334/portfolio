@@ -4,9 +4,9 @@ const isDev = process.env.NODE_ENV !== "production";
 
 export function middleware(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
-  const cspHeaderName = process.env.CSP_REPORT_ONLY === "true"
-    ? "Content-Security-Policy-Report-Only"
-    : "Content-Security-Policy";
+  const reportOnly = process.env.CSP_ENFORCE !== "true" && (
+    process.env.CSP_REPORT_ONLY === "true" || process.env.VERCEL_ENV === "preview"
+  );
   const contentSecurityPolicy = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval' https://va.vercel-scripts.com" : ""}`,
@@ -19,6 +19,7 @@ export function middleware(request: NextRequest) {
     "base-uri 'self'",
     "form-action 'self' mailto:",
     "frame-ancestors 'none'",
+    "report-uri /api/csp-report",
     ...(!isDev ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
 
@@ -27,10 +28,21 @@ export function middleware(request: NextRequest) {
   requestHeaders.set("Content-Security-Policy", contentSecurityPolicy);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
-  response.headers.set(cspHeaderName, contentSecurityPolicy);
+  response.headers.set(
+    reportOnly ? "Content-Security-Policy-Report-Only" : "Content-Security-Policy",
+    contentSecurityPolicy,
+  );
   return response;
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|icon.svg|robots.txt|sitemap.xml).*)"],
+  matcher: [
+    {
+      source: "/((?!api|_next/static|_next/image|favicon.ico|icon.svg|robots.txt|sitemap.xml).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+      ],
+    },
+  ],
 };
