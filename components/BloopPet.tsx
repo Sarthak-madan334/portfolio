@@ -6,31 +6,21 @@ import styles from "./BloopPet.module.css";
 
 const NAME = "Bloop";
 const CHIPS = ["What has Sarthak built?", "His tech stack", "How can I contact him?"];
-const MOOD_KEY = "bloop-mood";
 
 type ChatMessage = { id: number; role: "user" | "bot" | "typing"; text: string };
-
-function withMood(reply: string, mood: number) {
-  if (mood < 30) return `*sigh* ${reply[0]?.toLowerCase() ?? ""}${reply.slice(1)}... I'm hungry.`;
-  return mood > 66 ? `${reply} ♥` : reply;
-}
 
 export function BloopPet() {
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState(true);
-  const [mood, setMood] = useState(70);
-  const [moodLoaded, setMoodLoaded] = useState(false);
+  const mood = 100;
   const [blinking, setBlinking] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hearts, setHearts] = useState<number[]>([]);
 
-  const moodRef = useRef(70);
   const openRef = useRef(false);
   const openedOnce = useRef(false);
-  const snackReplies = useRef(0);
-  const lastInteraction = useRef(0);
   const nextId = useRef(0);
   const busyRef = useRef(false);
   const queuedAnalysis = useRef<string | null>(null);
@@ -48,20 +38,11 @@ export function BloopPet() {
     return item.id;
   }, []);
 
-  const changeMood = useCallback((amount: number) => {
-    const next = Math.max(0, Math.min(100, moodRef.current + amount));
-    moodRef.current = next;
-    setMood(next);
-    return next;
-  }, []);
-
   const closeChat = useCallback(() => {
     queuedAnalysis.current = null;
     openRef.current = false;
     setOpen(false);
   }, []);
-
-  const touch = () => { lastInteraction.current = Date.now(); };
 
   const hop = useCallback((showHeart = false) => {
     const pet = petRef.current;
@@ -78,42 +59,7 @@ export function BloopPet() {
     }
   }, []);
 
-  useEffect(() => {
-    lastInteraction.current = Date.now();
-    try {
-      const saved = localStorage.getItem(MOOD_KEY);
-      if (saved !== null) {
-        const value = Number(saved);
-        if (Number.isFinite(value)) {
-          moodRef.current = Math.max(0, Math.min(100, value));
-          setMood(moodRef.current);
-        }
-      }
-    } catch { /* Storage may be unavailable. */ }
-    setMoodLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    if (!moodLoaded) return;
-    try { localStorage.setItem(MOOD_KEY, String(mood)); } catch { /* Storage may be unavailable. */ }
-  }, [mood, moodLoaded]);
-
   useEffect(() => { openRef.current = open; }, [open]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      const amount = Date.now() - lastInteraction.current > 30_000 ? -3 : -1;
-      if (!openRef.current) {
-        moodRef.current = Math.max(0, Math.min(100, moodRef.current + amount));
-        try { localStorage.setItem(MOOD_KEY, String(moodRef.current)); } catch { /* Storage may be unavailable. */ }
-        return;
-      }
-      if (changeMood(amount) < 25 && Math.random() < 0.3) {
-        addMessage("bot", `${NAME}… is anyone there? 🥺`);
-      }
-    }, 6_000);
-    return () => window.clearInterval(timer);
-  }, [addMessage, changeMood]);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -177,34 +123,18 @@ export function BloopPet() {
   }, [open, closeChat]);
 
   const openChat = useCallback(() => {
-    if (!openRef.current) setMood(moodRef.current);
     openRef.current = true;
     setOpen(true);
     if (!openedOnce.current) {
       openedOnce.current = true;
       setHint(false);
-      addMessage("bot", `${NAME}! I'm ${NAME}. Pet me, feed me, or ask about Sarthak's work. ♥`);
+      addMessage("bot", `Hi! I'm ${NAME}. Ask me about Sarthak's work. ♥`);
     }
   }, [addMessage]);
 
   const clickPet = () => {
-    touch();
-    if (!open) {
-      openChat();
-      return;
-    }
-    changeMood(4);
-    hop(true);
-  };
-
-  const giveSnack = () => {
-    touch();
-    changeMood(20);
-    hop(true);
-    if (snackReplies.current < 2) {
-      snackReplies.current += 1;
-      addMessage("bot", "Nom nom nom! Thank you! ♥");
-    }
+    if (open) closeChat();
+    else openChat();
   };
 
   const sendMessage = useCallback(async (value: string, activityDate?: string) => {
@@ -213,8 +143,6 @@ export function BloopPet() {
     busyRef.current = true;
     setBusy(true);
     setInput("");
-    lastInteraction.current = Date.now();
-    changeMood(2);
 
     const history = messagesRef.current
       .filter((item) => item.role !== "typing")
@@ -234,7 +162,7 @@ export function BloopPet() {
       if (!response.ok || typeof data.reply !== "string") throw new Error(data.error || "Bloop couldn't answer just now.");
       const remaining = Math.max(0, 600 - (performance.now() - started));
       if (remaining) await new Promise((resolve) => window.setTimeout(resolve, remaining));
-      const reply = activityDate ? data.reply : withMood(data.reply, moodRef.current);
+      const reply = activityDate ? data.reply : `${data.reply} ♥`;
       messagesRef.current = messagesRef.current.map((item) => item.id === typingId ? { ...item, role: "bot", text: reply } : item);
       setMessages(messagesRef.current);
       hop();
@@ -249,7 +177,7 @@ export function BloopPet() {
       queuedAnalysis.current = null;
       if (queued) window.setTimeout(() => window.dispatchEvent(new CustomEvent("bloop:analyze-day", { detail: { date: queued } })), 0);
     }
-  }, [addMessage, changeMood, hop]);
+  }, [addMessage, hop]);
 
   useEffect(() => {
     const onAnalyzeDay = (event: Event) => {
@@ -289,7 +217,6 @@ export function BloopPet() {
               <span className={styles.moodFill} style={{ width: `${mood}%` }} />
             </span>
           </div>
-          <button type="button" className={styles.snack} onClick={giveSnack}>🍪 Snack</button>
           <button type="button" className={styles.close} onClick={closeChat} aria-label="Close Bloop chat">×</button>
         </div>
 
@@ -309,7 +236,7 @@ export function BloopPet() {
 
       {hint && <span className={styles.hint} aria-hidden="true">Psst… talk to me! 💬</span>}
       {hearts.map((id) => <span key={id} className={styles.heart} aria-hidden="true">💜</span>)}
-      <button ref={petRef} type="button" className={`${styles.petButton} ${blinking ? styles.blinking : ""}`} onClick={clickPet} aria-label={open ? `Pet ${NAME}` : `Open chat with ${NAME}`} aria-expanded={open} aria-controls="bloop-chat">
+      <button ref={petRef} type="button" className={`${styles.petButton} ${blinking ? styles.blinking : ""}`} onClick={clickPet} aria-label={open ? `Close chat with ${NAME}` : `Open chat with ${NAME}`} aria-expanded={open} aria-controls="bloop-chat">
         <svg className={styles.art} viewBox="0 0 100 100" width="92" height="92" aria-hidden="true">
           <ellipse className={styles.ground} cx="50" cy="95" rx="34" ry="4" />
           <g className={styles.blob}>
